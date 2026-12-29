@@ -71,7 +71,7 @@ export function readReleaseZip(path, expectedVersion) {
 function makeClient(fetcher, pause) {
   async function request(
     url,
-    { method = 'GET', headers, body, operation, expected = 200, json = true }
+    { method = 'GET', headers, body, operation, expected = [200], json = true }
   ) {
     let response;
     try {
@@ -86,12 +86,14 @@ function makeClient(fetcher, pause) {
       throw new ReleaseError(`${operation}未收到响应；请先核对商店状态。`);
     }
     requireCondition(
-      response.status === expected,
+      expected.includes(response.status),
       `${operation}返回 HTTP ${response.status}；请先核对商店状态。`
     );
     if (!json) return response;
     try {
-      return await response.json();
+      const text = await response.text();
+      if (response.status === 202 && !text.trim()) return undefined;
+      return JSON.parse(text);
     } catch {
       throw new ReleaseError(`${operation}返回的状态无法读取；请先核对商店状态。`);
     }
@@ -268,9 +270,10 @@ async function runEdge({ mode, version, zip, env, client, operationId, notes, re
   const headers = { Authorization: `ApiKey ${env.EDGE_API_KEY}`, 'X-ClientID': env.EDGE_CLIENT_ID };
   const check = async (path, id, operation) => {
     report(`${operation}操作 ID：${id}。`);
+    // Edge can return 202 on status GETs too. Only the operation result confirms success.
     const result = await client.poll(
-      () => client.request(`${path}/operations/${id}`, { headers, operation }),
-      data => data?.status,
+      () => client.request(`${path}/operations/${id}`, { headers, operation, expected: [200, 202] }),
+      data => (data === undefined ? 'InProgress' : data?.status),
       'InProgress'
     );
     requireCondition(
@@ -294,7 +297,7 @@ async function runEdge({ mode, version, zip, env, client, operationId, notes, re
       headers: { ...headers, 'Content-Type': 'application/zip' },
       body: zip,
       operation: 'Edge 上传',
-      expected: 202,
+      expected: [202],
       json: false,
     });
     await check(`${resource}/draft/package`, edgeOperationId(upload, 'Edge 上传'), 'Edge 上传');
@@ -304,7 +307,7 @@ async function runEdge({ mode, version, zip, env, client, operationId, notes, re
       headers,
       body: notes ? new URLSearchParams({ notes }) : undefined,
       operation: 'Edge 提交审核',
-      expected: 202,
+      expected: [202],
       json: false,
     });
     operationId = edgeOperationId(submitted, 'Edge 提交审核');

@@ -35,7 +35,11 @@ const pending = status({ submittedItemRevisionStatus: revision('PENDING_REVIEW',
 const readChrome = data => ['GET', `${chrome}${chromeItem}:fetchStatus`, data];
 const uploadChrome = data => ['POST', `${chrome}/upload${chromeItem}:upload`, data];
 const publishChrome = data => ['POST', `${chrome}${chromeItem}:publish`, data];
-const readEdge = (path, id, data) => ['GET', `${path}/operations/${id}`, { id, ...data }];
+const readEdge = (path, id, data, status = 200) => [
+  'GET',
+  `${path}/operations/${id}`,
+  Response.json({ id, ...data }, { status }),
+];
 const acceptedEdge = id => new Response(null, { status: 202, headers: { Location: id } });
 
 function releaseZip(manifestVersion, check) {
@@ -211,7 +215,7 @@ describe('Chrome Web Store', () => {
 
 describe('Edge Add-ons', () => {
   const upload = ['POST', edgeUpload, acceptedEdge(uploadId)];
-  const uploadOK = readEdge(edgeUpload, uploadId, { status: 'Succeeded' });
+  const uploadOK = () => readEdge(edgeUpload, uploadId, { status: 'Succeeded' });
   const submit = () => ['POST', edgeSubmit, acceptedEdge(`${edgeSubmit}/operations/${submitId}`)];
   const underReview = { status: 'Failed', errorCode: 'InProgressSubmission' };
 
@@ -221,16 +225,16 @@ describe('Edge Add-ons', () => {
     mock.done();
   });
 
-  it('上传与提交分别按操作 ID 查询，不把受理当成上架', async () => {
+  it.each([200, 202])('上传与提交按操作 ID 查询，依据 HTTP %i 的操作状态判断结果', async code => {
     const mock = simulate(
       'edge',
       [
         upload,
-        readEdge(edgeUpload, uploadId, { status: 'InProgress' }),
-        uploadOK,
+        readEdge(edgeUpload, uploadId, { status: 'InProgress' }, code),
+        readEdge(edgeUpload, uploadId, { status: 'Succeeded' }, code),
         submit(),
-        readEdge(edgeSubmit, submitId, { status: 'InProgress' }),
-        readEdge(edgeSubmit, submitId, { status: 'Succeeded' }),
+        readEdge(edgeSubmit, submitId, { status: 'InProgress' }, code),
+        readEdge(edgeSubmit, submitId, { status: 'Succeeded' }, code),
       ],
       { notes: '核对 & 撤销' }
     );
@@ -238,6 +242,16 @@ describe('Edge Add-ons', () => {
     mock.done();
     expect(mock.messages.at(-1)).toContain('提交单已创建 (Succeeded)');
     expect(mock.messages.at(-1)).toContain('Partner Center 确认');
+  });
+
+  it('空 202 只重查上传操作，回读失败后不送审', async () => {
+    const mock = simulate('edge', [
+      upload,
+      ['GET', `${edgeUpload}/operations/${uploadId}`, new Response(null, { status: 202 })],
+      readEdge(edgeUpload, uploadId, { status: 'Failed' }, 202),
+    ]);
+    await expect(mock.result).rejects.toThrow(/上传失败 \(Failed\)/);
+    mock.done();
   });
 
   it('上传失败不提交，且不输出原始响应', async () => {
@@ -253,7 +267,7 @@ describe('Edge Add-ons', () => {
   it('已经有在审版本时保留操作 ID，拒绝重复提交', async () => {
     const mock = simulate('edge', [
       upload,
-      uploadOK,
+      uploadOK(),
       submit(),
       readEdge(edgeSubmit, submitId, underReview),
     ]);
@@ -265,7 +279,7 @@ describe('Edge Add-ons', () => {
   it('提交已受理但回读未结束，只提示查询操作 ID', async () => {
     const mock = simulate('edge', [
       upload,
-      uploadOK,
+      uploadOK(),
       submit(),
       ...Array.from({ length: 12 }, () => readEdge(edgeSubmit, submitId, { status: 'InProgress' })),
     ]);
