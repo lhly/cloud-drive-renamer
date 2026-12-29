@@ -19,7 +19,7 @@ async function mountPanel() {
   return { panel, root, input };
 }
 
-describe('FileSelectorPanel keyboard boundary', () => {
+describe('FileSelectorPanel keyboard and paste boundary', () => {
   it.each(['keydown', 'keypress', 'keyup'])('contains %s without cancelling native input or child handlers', async (type) => {
     const { input } = await mountPanel();
     const onPage = vi.fn();
@@ -38,6 +38,34 @@ describe('FileSelectorPanel keyboard boundary', () => {
       expect(onPage).toHaveBeenCalledTimes(1);
     } finally {
       document.removeEventListener(type, onPage);
+    }
+  });
+
+  it('keeps nested input paste out of Baidu’s window handler without cancelling native paste', async () => {
+    const { input } = await mountPanel();
+    const onInput = vi.fn();
+    const onPage = vi.fn((event: Event) => {
+      // Baidu sees the shadow host rather than the input and cancels the paste.
+      if (!/input|textarea/i.test((event.target as Node).nodeName)) {
+        event.preventDefault();
+      }
+    });
+    const options = { bubbles: true, composed: true, cancelable: true };
+    input.addEventListener('paste', onInput);
+    window.addEventListener('paste', onPage);
+    try {
+      const paste = new Event('paste', options);
+      input.dispatchEvent(paste);
+      expect(onInput).toHaveBeenCalledTimes(1);
+      expect(paste.defaultPrevented).toBe(false);
+      expect(onPage).not.toHaveBeenCalled();
+
+      const outside = new Event('paste', options);
+      document.body.dispatchEvent(outside);
+      expect(onPage).toHaveBeenCalledTimes(1);
+      expect(outside.defaultPrevented).toBe(true);
+    } finally {
+      window.removeEventListener('paste', onPage);
     }
   });
 
@@ -60,15 +88,15 @@ describe('FileSelectorPanel keyboard boundary', () => {
     expect(toolbar.shadowRoot!.activeElement).toBe(button);
   });
 
-  it('removes the boundary listener on disconnect and reinstalls it on reconnect', async () => {
+  it.each(['keydown', 'paste'])('removes the %s listener on disconnect and reinstalls it on reconnect', async (type) => {
     const { panel, input } = await mountPanel();
     panel.remove();
-    const detached = new KeyboardEvent('keydown', { bubbles: true, composed: true });
+    const detached = new Event(type, { bubbles: true, composed: true });
     const stop = vi.spyOn(detached, 'stopPropagation');
     input.dispatchEvent(detached);
     expect(stop).not.toHaveBeenCalled();
     document.body.append(panel);
-    const reattached = new KeyboardEvent('keydown', { bubbles: true, composed: true });
+    const reattached = new Event(type, { bubbles: true, composed: true });
     const stopAgain = vi.spyOn(reattached, 'stopPropagation');
     input.dispatchEvent(reattached);
     expect(stopAgain).toHaveBeenCalledTimes(1);

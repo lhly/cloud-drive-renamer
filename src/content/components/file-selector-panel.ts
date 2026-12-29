@@ -61,6 +61,8 @@ import './file-list-panel';
 import './preview-panel';
 import './conflict-resolution-dialog';
 
+const PANEL_BOUNDARY_EVENTS = ['keydown', 'keypress', 'keyup', 'paste'] as const;
+
 interface DiagnosticFeedbackContext {
   exportedAt: number;
   failedCount: number;
@@ -308,11 +310,10 @@ export class FileSelectorPanel extends LitElement {
    */
   async connectedCallback() {
     super.connectedCallback();
-    // Shadow DOM retargets keyboard events but does not contain them. Stop at
-    // the panel boundary after child controls have handled the event; keeping
-    // the default action allows typing, IME, clipboard shortcuts and Tab.
-    for (const type of ['keydown', 'keypress', 'keyup']) {
-      this.addEventListener(type, this.stopKeyboardPropagation);
+    // Baidu sees the shadow host instead of the input and cancels paste.
+    // Stop bubbling after child handlers run, preserving native editing.
+    for (const type of PANEL_BOUNDARY_EVENTS) {
+      this.addEventListener(type, this.stopPanelEventPropagation);
     }
 
     if (this.open) {
@@ -323,14 +324,14 @@ export class FileSelectorPanel extends LitElement {
   }
 
   disconnectedCallback(): void {
-    for (const type of ['keydown', 'keypress', 'keyup']) {
-      this.removeEventListener(type, this.stopKeyboardPropagation);
+    for (const type of PANEL_BOUNDARY_EVENTS) {
+      this.removeEventListener(type, this.stopPanelEventPropagation);
     }
     this.resolveConflictDialog(null);
     super.disconnectedCallback();
   }
 
-  private readonly stopKeyboardPropagation = (event: Event): void => {
+  private readonly stopPanelEventPropagation = (event: Event): void => {
     event.stopPropagation();
   };
 
